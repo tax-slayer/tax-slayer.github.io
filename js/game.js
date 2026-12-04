@@ -705,6 +705,13 @@ function updateEnemies(dt) {
       case 'tentacle': aiTentacle(e, dt, hb); break;
     }
     if (e.def.ai !== 'bat' && e.def.ai !== 'king' && e.def.ai !== 'tentacle' && !(e.def.ai === 'golem' && e.st === 'enter')) e.x = clamp(e.x, -80, W + 80);
+    // 안전장치: 화면 밖에 3초 넘게 있으면 화면 안으로 데려옴 (웨이브가 안 끝나는 문제 방지)
+    const off = e.x < 0 || e.x > W || e.y < 0 || e.y > H;
+    e.offT = off && !(e.def.ai === 'golem' && e.st === 'enter') ? (e.offT || 0) + dt : 0;
+    if (e.offT > 3) {
+      e.offT = 0; e.x = e.x < W / 2 ? 60 : W - 60; e.vx = 0; e.vy = 0;
+      if (e.def.ai === 'bat') { e.y = 360; e.st = 'hover'; e.diveT = rand(1, 2); } else if (e.def.ai !== 'king') { e.y = Math.min(e.y, GY); }
+    }
   }
   G.enemies = G.enemies.filter((e) => e.alive);
   // 같은 자리에 겹치지 않게 살짝 밀어내기
@@ -737,12 +744,12 @@ function aiWalker(e, dt, adx, range, windup, reach) {
 function aiBat(e, dt, hb) {
   const h = G.hero;
   if (e.st === 'hover') {
-    const tx = h.x - h.face * 160 + Math.sin(e.t * 1.3 + e.bob) * 120;
+    const tx = clamp(h.x - h.face * 160 + Math.sin(e.t * 1.3 + e.bob) * 120, 80, W - 80); // 화면 밖에 머물지 않게
     e.x += clamp(tx - e.x, -1, 1) * Math.min(Math.abs(tx - e.x), e.def.speed) * dt * 1.4;
     e.y += ((380 + Math.sin(e.t * 3 + e.bob) * 25) - e.y) * dt * 2;
     e.diveT -= dt;
     if (e.diveT <= 0 && e.x > 30 && e.x < W - 30) {
-      e.st = 'dive'; const tx2 = h.x, ty2 = h.y - 60;
+      e.st = 'dive'; e.diveTime = 0; const tx2 = h.x, ty2 = Math.max(h.y - 60, e.y + 150); // 점프 중이어도 항상 아래로 급강하
       const d = Math.hypot(tx2 - e.x, ty2 - e.y) || 1;
       e.vx = (tx2 - e.x) / d * 720; e.vy = (ty2 - e.y) / d * 720; e.hitDone = false;
       sfx('warn');
@@ -750,9 +757,10 @@ function aiBat(e, dt, hb) {
   } else if (e.st === 'dive') {
     e.x += e.vx * dt; e.y += e.vy * dt;
     if (!e.hitDone && overlap(enemyBox(e), hb)) { e.hitDone = true; hurtHero(e.def.dmg, e.x); }
-    if (e.y >= GY - 15) { e.st = 'rise'; e.vx *= 0.4; }
+    e.diveTime = (e.diveTime || 0) + dt;
+    if (e.y >= GY - 15 || e.diveTime > 1.5 || e.x < -40 || e.x > W + 40) { e.st = 'rise'; e.vx *= 0.4; e.y = Math.min(e.y, GY - 15); }
   } else if (e.st === 'rise') {
-    e.x += e.vx * dt; e.y -= 330 * dt;
+    e.x += e.vx * dt; e.y -= 330 * dt; e.vx *= Math.pow(0.1, dt);
     if (e.y <= 390) { e.st = 'hover'; e.diveT = rand(2, 3.2); }
   }
 }
