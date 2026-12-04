@@ -44,6 +44,10 @@ function fit() {
   canvas.height = Math.round(H * K);
 }
 window.addEventListener('resize', fit);
+// 휴대폰을 세로로 돌리면(안내 화면이 덮음) 자동 일시정지
+const portraitMQ = window.matchMedia ? window.matchMedia('(orientation: portrait) and (pointer: coarse)') : null;
+function checkPortraitPause() { try { if (portraitMQ && portraitMQ.matches && typeof G !== 'undefined' && G.mode === 'play' && !G.over) togglePause(); } catch (e) {} }
+window.addEventListener('resize', checkPortraitPause);
 window.addEventListener('orientationchange', () => setTimeout(fit, 200));
 fit();
 
@@ -104,7 +108,7 @@ function prerender(img, drawH, fallbackColor) {
 async function loadAll(onProgress) {
   const list = [['hero', C.hero.sprite, C.hero.drawHeight]];
   for (const k in C.monsters) list.push([k, C.monsters[k].sprite, C.monsters[k].h]);
-  const total = list.length + C.skills.length;
+  const total = list.length;
   let done = 0;
   const tick = () => onProgress(++done, total);
   await Promise.all(list.map(async ([k, src, h]) => {
@@ -113,8 +117,9 @@ async function loadAll(onProgress) {
     sprites[k] = prerender(im, h, k === 'hero' ? '#333' : '#7a3');
     tick();
   }));
-  await Promise.all(C.skills.map(async (s, i) => { gifs[i] = await loadImage(s.gif); tick(); }));
   buildBackgrounds();
+  // 컷인 GIF(약 14MB)는 기다리지 않고 뒤에서 받음. 아직 안 받아진 기술은 컷인 없이 간이 연출로 나감
+  C.skills.forEach((s, i) => { loadImage(s.gif).then((im) => { gifs[i] = im; }).catch(() => {}); });
 }
 
 // ---------------------------------------------------------------
@@ -132,7 +137,7 @@ function ensureAudio() {
       GA('setOptions', { bgm: settings.bgm === 'on', voice: settings.voice === 'on' });
       if (G.mode === 'title') GA('playBgm', 'title');
     }
-    if (AC.state === 'suspended') AC.resume();
+    if (AC.state !== 'running') { const p = AC.resume(); if (p && p.catch) p.catch(() => {}); }
   } catch (e) { AC = null; }
 }
 function env(g, t0, a, peak, dur) {
@@ -283,7 +288,7 @@ $('cutin').addEventListener('pointerdown', (e) => { e.preventDefault(); skipCuti
 const G = window.__G = {
   mode: 'title', stageIdx: 0, waveIdx: 0, time: 0, stageTime: 0, score: 0, kills: 0, hitsTaken: 0,
   hero: null, enemies: [], shots: [], eshots: [], hazards: [], parts: [], pickups: [], fx: [],
-  shake: 0, hitstop: 0, slowmo: 0, mono: 0, unlocked: new Set(), cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], gauge: 0, used: new Set(),
+  shake: 0, hitstop: 0, slowmo: 0, mono: 0, unlocked: new Set(), cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], gauge: 0, used: new Set(), ultCutStage: new Set(), voiceAt: {},
   upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, banners: [], flash: null, hint: '',
   spawnQ: [], spawnT: 0, waveDelay: 0, clearT: 0, krakenT: 0, boss: null, p2: false, finishPrompt: false,
   cutin: null, over: false, won: false, fps: 60,
@@ -348,7 +353,7 @@ function spawnFromQueue(type) {
   if (type === 'golem') { const e = spawnEnemy('golem', W + 220); e.st = 'enter'; G.boss = e; return e; }
   if (type === 'king') {
     const e = spawnEnemy('king', W - 250); G.boss = e;
-    burst(1030, GY - 220, 'ink', 40); ring(1030, GY - 220, '#ffcf3f', 360, 0.7, 10); addShake(14); sfx('boom');
+    burst(e.x, GY - 220, 'ink', 40); ring(e.x, GY - 220, '#ffcf3f', 360, 0.7, 10); addShake(14); sfx('boom');
     return e;
   }
   return spawnEnemy(type, fromLeft ? -70 : W + 70);
@@ -372,6 +377,7 @@ function damageEnemy(e, dmg, o) {
   if (e.masked) d *= 0.5;
   if (e.shell) d *= 0.3;
   if (e.coreT > 0) d *= 1.5;
+  if (e.st === 'dizzy') d *= 1.5; // 돌진 후 기절: 반격 보상
   d = Math.max(1, Math.round(d));
   e.hp -= d;
   if (e.type === 'king' && !o.ult && e.hp < 1) e.hp = 1;
@@ -383,13 +389,13 @@ function damageEnemy(e, dmg, o) {
     e.vx = dir * (o.kb || 220); e.stun = o.stun || 0.18;
     if (e.st === 'windup') e.st = 'walk';
   }
-  if (!o.ult) G.gauge = Math.min(100, G.gauge + (o.skill ? 2 : 4) * G.upg.gauge);
+  if (!o.ult) G.gauge = Math.min(100, G.gauge + (o.skill ? 1 : 1.5) * (e.def.boss ? 0.5 : 1) * G.upg.gauge);
   sfx('hit'); addHitstop(o.skill ? 0.06 : 0.035); addShake(o.skill ? 5 : 2);
-  if (e.hp <= 0) killEnemy(e);
+  if (e.hp <= 0) killEnemy(e, o);
   return d;
 }
 
-function killEnemy(e) {
+function killEnemy(e, o) {
   const def = e.def;
   const b = enemyBox(e);
   const cx = e.x, cy = b.y + b.h / 2;
@@ -409,7 +415,8 @@ function killEnemy(e) {
   let reward = def.reward;
   if (def.ai === 'slime' && e.gen > 0) reward = e.gen === 1 ? 40 : 15;
   G.score += reward;
-  G.gauge = Math.min(100, G.gauge + 10 * G.upg.gauge);
+  // 궁극기로 잡은 적은 게이지를 주지 않음 (궁극기 연쇄 방지), 분열 슬라임 조각은 조금만
+  if (!(o && o.ult)) G.gauge = Math.min(100, G.gauge + (def.ai === 'slime' && e.gen > 0 ? 1 : 4) * G.upg.gauge);
   textPop(cx, b.y - 30, '+' + fmtWon(reward), '#9dffb0', 26);
   const fxKind = { ghost: 'paper', bat: 'coin', slime: 'slime', doppel: 'smoke', zombie: 'notice', golem: 'paper', king: 'ink' }[e.type] || 'spark';
   burst(cx, cy, fxKind, def.boss ? 70 : 22);
@@ -456,13 +463,18 @@ function trySkill(i, bonus) {
   else if (G.cds[i] > 0) return false;
   let full = false;
   if (settings.cutin === 'always') full = true;
-  else if (settings.cutin === 'first') full = s.ultimate || !G.used.has(s.id);
-  G.used.add(s.id);
+  else if (settings.cutin === 'first') full = s.ultimate ? !G.ultCutStage.has(G.stageIdx) : !G.used.has(s.id);
+  if (!full || gifs[i]) { G.used.add(s.id); if (s.ultimate && full) G.ultCutStage.add(G.stageIdx); }
   if (s.ultimate) G.gauge = 0; else G.cds[i] = s.cd * G.upg.cd;
   h.act = { type: 'hold', t: 0, dur: 99 };
   h.vx = 0;
   if (full && gifs[i]) startCutin(i, () => execSkill(i, bonus));
-  else { G.flash = { name: s.name, color: s.color, t: 0 }; addHitstop(0.07); GA('voice', s.id); execSkill(i, bonus); }
+  else {
+    G.flash = { name: s.name, color: s.color, t: 0 }; addHitstop(0.07);
+    // 같은 기술 외침은 6초에 한 번만 (궁극기는 항상)
+    if (s.ultimate || G.time - (G.voiceAt[s.id] || -99) >= 6) { G.voiceAt[s.id] = G.time; GA('voice', s.id); }
+    execSkill(i, bonus);
+  }
   return true;
 }
 
@@ -530,8 +542,8 @@ function updateAction(h, dt) {
       h.vx = h.face * 540;
       if (h.y > GY - 60 && h.vy > 0) h.vy = -200;
       a.tick -= dt;
-      if (a.tick <= 0) {
-        a.tick = 0.1;
+      if (a.tick <= 0 && (a.n || 0) < (s('whirl').hits || 6)) {
+        a.tick = 0.1; a.n = (a.n || 0) + 1;
         const box = { x: h.x - 115, y: h.y - 185, w: 230, h: 185 };
         for (const e of G.enemies) if (e.alive && overlap(box, enemyBox(e))) damageEnemy(e, s('whirl').dmg, { skill: true, dir: h.face, kb: 160, stun: 0.25, color: '#6dff9c' });
         sfx('swing');
@@ -617,7 +629,7 @@ function startCutin(i, done) {
   $('cutin').classList.remove('hidden');
   sfx('unlock');
   GA('duck', true);
-  GA('voice', s.id);
+  G.voiceAt[s.id] = G.time; GA('voice', s.id);
 }
 function skipCutin() { if (G.cutin && G.cutin.t > 0.25) endCutin(); }
 function endCutin() {
@@ -808,7 +820,7 @@ function aiGolem(e, dt, adx, hb) {
         const n = 4, base = h.x;
         for (let k = 0; k < n; k++) G.hazards.push({ type: 'paperDrop', x: clamp(base + (k - 1.5) * 115 + rand(-25, 25), 40, W - 40), t: -k * 0.12, warn: 1.0 });
         sfx('warn'); e.patT = 2.6;
-      } else if (p === 'charge') { e.st = 'chargeWind'; e.t = 0; e.chargeDir = e.face; }
+      } else if (p === 'charge') { e.st = 'chargeWind'; e.t = 0; e.chargeDir = e.face; textPop(e.x, GY - 420, '돌진! 벽 끝으로 피하라!', '#ff9d6b', 30); }
       else { e.shell = true; e.shellT = 6; textPop(e.x, GY - 400, '서류 철벽 모드!', '#d9b38c', 32); e.patT = 2.2; }
     }
   } else if (e.st === 'chargeWind') {
@@ -818,7 +830,7 @@ function aiGolem(e, dt, adx, hb) {
     e.x += e.chargeDir * 860 * dt;
     if (Math.random() < 0.6) burst(e.x - e.chargeDir * 100, GY - 20, 'paper', 1);
     if (!e.hitDone && overlap(enemyBox(e), hb)) { e.hitDone = true; hurtHero(18, e.x); }
-    if ((e.chargeDir > 0 && e.x > W - 150) || (e.chargeDir < 0 && e.x < 150)) {
+    if ((e.chargeDir > 0 && e.x > W - 330) || (e.chargeDir < 0 && e.x < 330)) { // 벽에 붙으면 피할 수 있게 330px 앞에서 멈춤
       e.st = 'dizzy'; e.t = 0; addShake(16); burst(e.x + e.chargeDir * 120, GY - 150, 'paper', 25); sfx('boom');
       textPop(e.x, GY - 420, '쾅! 빈틈!', '#ffcf3f', 32);
     }
@@ -829,6 +841,7 @@ function aiGolem(e, dt, adx, hb) {
 function aiKing(e, dt, adx) {
   const h = G.hero;
   e.y = GY + 10 + Math.sin(e.t * 1.5) * 8;
+  e.x += ((W - 250) - e.x) * Math.min(1, dt * 3); // 화면 너비가 바뀌어도 오른쪽 끝 기준 자리 유지
   if (e.st === 'enter') { if (e.t > 1.4) { e.st = 'idle'; banner('이중장부 마왕', '장부는 두 권, 진실은 하나', 2, '#ffcf3f'); } return; }
   if (e.st === 'transform') {
     if (Math.random() < 0.5) burst(e.x + rand(-120, 120), GY - rand(50, 400), 'ink', 2);
@@ -869,7 +882,7 @@ function aiKing(e, dt, adx) {
     } else if (p === 'stomp') {
       e.st = 'stompWind'; e.t = 0; e.patT = 2.0 * fast;
     } else if (p === 'laser') {
-      G.hazards.push({ type: 'laser', y: GY - 82, t: 0, warn: 0.95, dur: 0.45, x: e.x - 120 });
+      G.hazards.push({ type: 'laser', y: GY - 45, t: 0, warn: 0.95, dur: 0.35, x: e.x - 120 }); // 점프로 확실히 피할 수 있게 (낮게·얇게·짧게)
       sfx('warn'); e.patT = 2.3 * fast;
     }
   } else if (e.st === 'stompWind') {
@@ -926,7 +939,7 @@ function updateHazards(dt) {
     } else if (z.type === 'laser') {
       if (z.t >= z.warn && !z.fired) { z.fired = true; addShake(10); sfx('slash'); }
       if (z.fired && z.t < z.warn + z.dur) {
-        const lb = { x: 0, y: z.y - 22, w: z.x, h: 44 };
+        const lb = { x: 0, y: z.y - 16, w: z.x, h: 32 };
         if (overlap(lb, heroBox(h))) hurtHero(20, W);
       }
       if (z.t > z.warn + z.dur + 0.2) z.dead = true;
@@ -937,7 +950,7 @@ function updateHazards(dt) {
 function updatePickups(dt) {
   const h = G.hero;
   for (const p of G.pickups) {
-    p.t += dt;
+    p.t += dt; p.x = clamp(p.x, 40, W - 40);
     if (p.y < GY - 18 || p.vy < 0) { p.vy += 1400 * dt; p.y += p.vy * dt; if (p.y > GY - 18) { p.y = GY - 18; p.vy = 0; } }
     const d = Math.hypot(h.x - p.x, (h.y - 80) - p.y);
     if (d < 160 && p.t > 0.4) { p.x += (h.x - p.x) * dt * 6; p.y += ((h.y - 80) - p.y) * dt * 6; }
@@ -971,9 +984,10 @@ function updateParts(dt) {
 // ---------------------------------------------------------------
 function startGame() {
   ensureAudio();
+  GA('pause', false);
   try { if (touchMode && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }).catch(() => {}); } catch (e) { /* 무시 */ }
-  Object.assign(G, { stageIdx: 0, time: 0, score: 0, kills: 0, hitsTaken: 0, gauge: 0, unlocked: new Set(), used: new Set(),
-    cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, over: false, won: false, p2: false, finishPrompt: false });
+  Object.assign(G, { stageIdx: 0, time: 0, score: 0, kills: 0, hitsTaken: 0, gauge: 0, unlocked: new Set(), used: new Set(), ultCutStage: new Set(), voiceAt: {},
+    cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, over: false, overT: 0, won: false, p2: false, finishPrompt: false });
   G.hero = newHero();
   if (C.unlockAllSkills) C.skills.forEach((s) => G.unlocked.add(s.id));
   showScreen(null);
@@ -983,8 +997,8 @@ function startStage(idx) {
   const st = C.stages[idx];
   G.stageIdx = idx; G.waveIdx = -1; G.stageTime = 0;
   G.enemies = []; G.shots = []; G.eshots = []; G.hazards = []; G.pickups = []; G.fx = []; G.banners = [];
-  G.spawnQ = []; G.boss = null; G.clearT = 0; G.krakenT = 5; G.p2 = false; G.finishPrompt = false;
-  const h = G.hero; h.x = 220; h.y = GY; h.vx = h.vy = 0; h.onGround = true; h.act = null; h.face = 1; h.inv = 1;
+  G.spawnQ = []; G.boss = null; G.clearT = 0; G.krakenT = 5; G.krakenN = 0; G.p2 = false; G.finishPrompt = false;
+  const h = G.hero; h.x = touchMode ? 480 : 220; h.y = GY; h.vx = h.vy = 0; h.onGround = true; h.act = null; h.face = 1; h.inv = 1;
   banner(st.title, st.sub, 2.0);
   if (st.unlock && !G.unlocked.has(st.unlock)) {
     G.unlocked.add(st.unlock);
@@ -1027,8 +1041,8 @@ function updateWaves(dt) {
   }
   if (st.kraken) {
     G.krakenT -= dt;
-    if (G.krakenT <= 0 && !G.enemies.some((e) => e.def.ai === 'tentacle')) {
-      G.krakenT = rand(6, 8);
+    if (G.krakenT <= 0 && G.krakenN < 6 && !G.enemies.some((e) => e.def.ai === 'tentacle')) {
+      G.krakenT = rand(6, 8); G.krakenN++;
       const t = spawnEnemy('__tentacle', clamp(G.hero.x + rand(-140, 140), 80, W - 80), GY, { noWave: true });
       t.st = 'warn'; t.hp = t.maxHp = 3; sfx('warn');
     }
@@ -1092,10 +1106,11 @@ function gameOver() {
   G.over = true; G.slowmo = 1.5;
   GA('stopBgm'); GA('jingle', 'over');
   banner('업무 마비...', '세무사가 쓰러졌다', 2, '#ff5a5a');
-  setTimeout(() => showResult(false), 2200);
+  G.overT = 2.2; // 루프 안에서 줄어듦: 일시정지 중엔 멈추고, 새 판/타이틀로 가면 무효
 }
 function showResult(win) {
-  G.mode = 'result';
+  G.mode = 'result'; G.overT = 0;
+  GA('pause', false);
   const t = G.time;
   let rank, title;
   if (!win) { rank = 'C'; title = '수정신고 요망'; }
@@ -1107,8 +1122,15 @@ function showResult(win) {
   const best = store.get('best', 0);
   const isBest = G.score > best;
   if (isBest) store.set('best', G.score);
+  // 최고 랭크·최단 클리어 시간도 기록
+  const order = 'CBAS', bestRank = store.get('bestRank', '');
+  const newRank = order.indexOf(rank) > order.indexOf(bestRank);
+  if (newRank) store.set('bestRank', rank);
+  const bestTime = store.get('bestTime', 0), newTime = win && (!bestTime || t < bestTime);
+  if (newTime) store.set('bestTime', t);
   $('resStats').innerHTML = `플레이 시간 <b>${fmtTime(t)}</b> &nbsp;·&nbsp; 처치 <b>${G.kills}</b> &nbsp;·&nbsp; 피격 <b>${G.hitsTaken}회</b><br>` +
     `총 환수액 <b>₩ ${fmtWon(G.score)}</b>${isBest ? ' &nbsp;<span style="color:#9dffb0">최고 기록!</span>' : ''}` +
+    (newTime || (newRank && win) ? `<br><span style="color:#9dffb0">${newTime ? '최단 클리어 ' + fmtTime(t) : ''}${newTime && newRank ? ' · ' : ''}${newRank ? '최고 랭크 ' + rank : ''} 갱신!</span>` : '') +
     (G.upg.picked.length ? `<br><small style="color:#8aa0ff">강화: ${G.upg.picked.join(', ')}</small>` : '');
   showScreen('result');
   updateTouchUI(true);
@@ -1130,7 +1152,10 @@ function syncOptions() {
 }
 document.querySelectorAll('#optBgm button').forEach((b) => b.addEventListener('click', () => { settings.bgm = b.dataset.v; store.set('settings', settings); syncOptions(); GA('setOptions', { bgm: settings.bgm === 'on' }); }));
 document.querySelectorAll('#optVoice button').forEach((b) => b.addEventListener('click', () => { settings.voice = b.dataset.v; store.set('settings', settings); syncOptions(); GA('setOptions', { voice: settings.voice === 'on' }); if (settings.voice === 'on') GA('voice', 'wave'); }));
-document.addEventListener('visibilitychange', () => { if (document.hidden) GA('pause', true); else if (G.mode !== 'pause') GA('pause', false); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (G.mode === 'play' && !G.over) togglePause(); else GA('pause', true); }
+  else if (G.mode !== 'pause') GA('pause', false);
+});
 document.querySelectorAll('#optCutin button').forEach((b) => b.addEventListener('click', () => { settings.cutin = b.dataset.v; store.set('settings', settings); syncOptions(); }));
 document.querySelectorAll('#optSound button').forEach((b) => b.addEventListener('click', () => { settings.sound = b.dataset.v; store.set('settings', settings); syncOptions(); ensureAudio(); sfx('select'); }));
 $('startBtn').addEventListener('click', () => { if (!loaded) return; startGame(); });
@@ -1141,8 +1166,15 @@ $('pauseBtn').addEventListener('click', () => { ensureAudio(); togglePause(); })
 $('quitBtn').addEventListener('click', toTitle);
 $('retryBtn').addEventListener('click', startGame);
 $('toTitleBtn').addEventListener('click', toTitle);
-function toTitle() { GA('pause', false); GA('playBgm', 'title'); G.mode = 'title'; G.enemies = []; G.parts = []; G.fx = []; showScreen('title'); showBest(); }
-function showBest() { const b = store.get('best', 0); $('best').textContent = b ? '최고 환수액: ₩ ' + fmtWon(b) : ''; }
+function toTitle() { G.over = false; G.overT = 0; GA('pause', false); GA('playBgm', 'title'); G.mode = 'title'; G.enemies = []; G.parts = []; G.fx = []; showScreen('title'); showBest(); }
+function showBest() {
+  const b = store.get('best', 0), r = store.get('bestRank', ''), t = store.get('bestTime', 0);
+  const parts = [];
+  if (r) parts.push('최고 랭크 ' + r);
+  if (t) parts.push('최단 클리어 ' + fmtTime(t));
+  if (b) parts.push('최고 환수액 ₩ ' + fmtWon(b));
+  $('best').textContent = parts.join('  ·  ');
+}
 
 function flashMsg(txt, color) { G.flash = { name: txt, color: color || '#fff', t: 0, small: true }; }
 function fmtWon(v) { v = Math.round(v); return v >= 10000 ? (v / 10000).toFixed(v % 10000 ? 1 : 0) + '억' : v.toLocaleString('ko-KR') + '만'; }
@@ -1212,7 +1244,7 @@ function buildBackgrounds() {
     g.fillStyle = '#0e0820'; g.fillRect(300, 150, 680, 450);
     for (let i = 0; i < 6; i++) { g.fillStyle = pick(['#ffd96b', '#ff6bd5', '#6bd9ff']); g.globalAlpha = 0.25; g.fillRect(340 + i * 105, 220 + (i % 2) * 60, 60, 80); }
     g.globalAlpha = 1;
-    neon(g, '영수증', 150, 260, 54, '#ff4fd8'); neon(g, '현금만', W - 150, 300, 50, '#4fe3ff'); neon(g, '노래방', 640, 200, 40, '#ffd34d');
+    neon(g, '영수증', 270, 260, 54, '#ff4fd8'); neon(g, '현금만', W - 270, 300, 50, '#4fe3ff'); neon(g, '노래방', 640, 200, 40, '#ffd34d');
     floor(g, 600, '#2a1a45', '#0c0718', 'rgba(255,120,220,.08)');
     for (let i = 0; i < 30; i++) { g.save(); g.translate(rand(0, W), rand(615, 710)); g.rotate(rand(-1, 1)); g.fillStyle = 'rgba(240,235,220,.5)'; g.fillRect(-8, -5, 16, 10); g.restore(); }
   });
@@ -1384,7 +1416,7 @@ function drawEnemy(e) {
     ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(e.x - 34, b.y - 14, 68, 7);
     ctx.fillStyle = e.masked ? '#c9a0ff' : '#ff5a5a'; ctx.fillRect(e.x - 34, b.y - 14, 68 * Math.max(0, e.hp / e.maxHp), 7);
   }
-  if (e.masked) { ctx.fillStyle = '#c9a0ff'; ctx.font = `800 16px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('가면 (피해 50%)', e.x, b.y - 22); }
+  if (e.masked) { ctx.fillStyle = '#c9a0ff'; ctx.font = `800 16px ${FONT}`; ctx.textAlign = 'center'; ctx.fillText('가면 (피해 50%) → 발도술로 파괴', e.x, b.y - 22); }
 }
 function drawTentacle(e) {
   const x = e.x;
@@ -1423,7 +1455,7 @@ function drawShots() {
   for (const s of G.eshots) {
     if (s.kind === 'page') {
       ctx.save(); ctx.translate(s.x, s.y); ctx.rotate(s.rot);
-      ctx.fillStyle = G.p2 ? '#2a0a10' : '#f4ecd2'; ctx.fillRect(-16, -12, 32, 24);
+      ctx.fillStyle = G.p2 ? '#ffd9d9' : '#f4ecd2'; ctx.fillRect(-16, -12, 32, 24);
       ctx.strokeStyle = G.p2 ? '#ff4d5e' : '#a8894a'; ctx.lineWidth = 2; ctx.strokeRect(-16, -12, 32, 24);
       ctx.beginPath(); for (let k = -6; k <= 6; k += 6) { ctx.moveTo(-11, k); ctx.lineTo(11, k); } ctx.stroke();
       ctx.restore();
@@ -1565,7 +1597,7 @@ function drawHUD() {
   if (G.boss && G.boss.alive && G.boss.st !== 'enter') {
     const b = G.boss;
     ctx.textAlign = 'center'; ctx.font = `900 18px ${FONT}`; ctx.fillStyle = '#fff';
-    ctx.fillText(b.def.name + (b.shell ? '  [서류 철벽: 피해 30%]' : b.coreT > 0 ? '  [핵 노출: 피해 150%]' : ''), W / 2, 88);
+    ctx.fillText(b.def.name + (b.shell ? '  [서류 철벽: 피해 30% → 발도술로 파괴]' : b.coreT > 0 ? '  [핵 노출: 피해 150%]' : ''), W / 2, 88);
     bar(W / 2 - 300, 96, 600, 16, b.hp / b.maxHp, b.phase === 2 ? '#7a0010' : '#c0392b', b.phase === 2 ? '#ff4d5e' : '#ff8a5a');
   }
   // 하단 기술 바 (PC)
@@ -1691,7 +1723,12 @@ function update(dt) {
   updatePickups(dt);
   updateWaves(dt);
 }
+// 한 프레임에서 오류가 나도 게임이 멈추지 않도록 다음 프레임을 먼저 예약
 function loop(now) {
+  requestAnimationFrame(loop);
+  try { step(now); } catch (err) { if (!loop.errShown) { loop.errShown = true; console.error(err); } }
+}
+function step(now) {
   let dt = Math.min((now - last) / 1000, 1 / 30);
   last = now;
   G.fps = G.fps * 0.95 + (1 / Math.max(dt, 0.001)) * 0.05;
@@ -1700,14 +1737,16 @@ function loop(now) {
     G.mono = Math.max(0, G.mono - dt);
     if (G.flash) { G.flash.t += dt; if (G.flash.t > 1.2) G.flash = null; }
     if (G.banners.length) { G.banners[0].t += dt; if (G.banners[0].t >= G.banners[0].dur) G.banners.shift(); }
+    let ran = false;
     if (G.hitstop > 0) { G.hitstop -= dt; updateParts(dt * 0.15); }
     else {
+      ran = true;
       let sdt = dt;
       if (G.slowmo > 0) { G.slowmo -= dt; sdt = dt * 0.35; }
-      if (!G.over) update(sdt); else { G.time -= 0; updateEnemies(sdt * 0.5); }
+      if (!G.over) update(sdt); else { updateEnemies(sdt * 0.5); if (G.overT > 0) { G.overT -= dt; if (G.overT <= 0) showResult(false); } }
       updateParts(sdt);
     }
-    input.edges.clear();
+    if (ran) input.edges.clear(); // 히트스톱(잠깐 멈춤) 동안 누른 입력은 버리지 않고 다음 프레임에 처리
     updateTouchUI(false);
   } else if (G.mode === 'cutin') {
     G.cutin.t += dt;
@@ -1717,7 +1756,6 @@ function loop(now) {
     input.edges.clear();
   }
   render(dt);
-  requestAnimationFrame(loop);
 }
 
 // ---------------------------------------------------------------
@@ -1725,13 +1763,21 @@ function loop(now) {
 // ---------------------------------------------------------------
 $('startBtn').disabled = true;
 $('startBtn').style.opacity = 0.4;
-loadAll((d, t) => { $('loading').textContent = `불러오는 중… ${d} / ${t}`; }).then(() => {
+const enableStart = () => {
   loaded = true;
   $('loading').textContent = '';
   $('startBtn').disabled = false; $('startBtn').style.opacity = 1;
   showBest();
+};
+loadAll((d, t) => { $('loading').textContent = `불러오는 중… ${d} / ${t}`; }).then(enableStart, (err) => {
+  console.error(err); try { if (!bgBase) buildBackgrounds(); } catch (e) {} enableStart();
 });
 document.addEventListener('pointerdown', ensureAudio, { passive: true });
+// iOS는 touchend/click 같은 '진짜' 사용자 동작에서만 소리를 다시 켤 수 있음 (전화·앱 전환 뒤 복구용)
+document.addEventListener('touchend', ensureAudio, { passive: true });
+document.addEventListener('click', ensureAudio, { passive: true });
+document.addEventListener('keydown', ensureAudio, { passive: true });
+try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
 requestAnimationFrame(loop);
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {

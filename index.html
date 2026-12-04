@@ -91,8 +91,9 @@
   @keyframes namein { from { transform: translateX(-120px); opacity: 0; } }
 
   /* ---------- 일시정지 버튼 ---------- */
-  #pauseBtn { position: absolute; right: 14px; top: 64px; z-index: 12; width: 52px; height: 52px; border-radius: 10px;
-    background: rgba(10,14,40,.7); border: 2px solid #3b4aa0; color: #fff; font-size: 22px; font-weight: 900; cursor: pointer; }
+  /* 휴대폰에서도 누르기 쉽게 크게, 궁극기 버튼과 떨어진 위쪽(환수액 왼쪽)에 */
+  #pauseBtn { position: absolute; right: 200px; top: 10px; z-index: 12; width: 72px; height: 72px; border-radius: 14px;
+    background: rgba(10,14,40,.7); border: 2px solid #3b4aa0; color: #fff; font-size: 28px; font-weight: 900; cursor: pointer; }
 
   /* ---------- 터치 컨트롤 ---------- */
   #touch { z-index: 10; pointer-events: none; }
@@ -112,7 +113,8 @@
   #touch .tb.ult .cdn { font-size: 28px; color: var(--gold); }
   #touch .tb.cooling { background: rgba(5,8,25,.6); border-color: rgba(255,255,255,.15); }
   #touch .tb.cooling span { opacity: .25; }
-  #touch .tb.ready { border-color: var(--c); box-shadow: 0 0 14px var(--c), inset 0 0 12px color-mix(in srgb, var(--c) 45%, transparent); }
+  #touch .tb.ready { border-color: var(--c); box-shadow: 0 0 14px var(--c); }
+  @supports (color: color-mix(in srgb, red, blue)) { #touch .tb.ready { box-shadow: 0 0 14px var(--c), inset 0 0 12px color-mix(in srgb, var(--c) 45%, transparent); } }
   #touch .tb.pop { animation: pop .45s ease-out; }
   #touch .tb.pop::after { content: ''; position: absolute; inset: 0; border-radius: 50%; background: #fff; animation: flash .45s ease-out forwards; pointer-events: none; }
   @keyframes pop { 30% { transform: scale(1.22); } }

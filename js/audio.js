@@ -309,7 +309,7 @@ function voice(skillId) {
   const b = voiceBuf[skillId];
   if (b && AC && AC.state !== 'closed') {
     try {
-      if (AC.state === 'suspended') AC.resume();
+      if (AC.state !== 'running') { const r = AC.resume(); if (r && r.catch) r.catch(() => {}); }
       if (voiceSrc) { try { voiceSrc.stop(); } catch (e) {} }
       const src = AC.createBufferSource(), g = AC.createGain();
       src.buffer = b; g.gain.value = A.voiceVolume || 1;
