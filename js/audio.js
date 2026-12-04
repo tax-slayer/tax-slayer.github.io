@@ -27,6 +27,22 @@ function probe(kind, key, src) {
 Object.keys(A.bgm || {}).forEach((k) => probe('bgm', k, A.bgm[k]));
 (C.skills || []).forEach((s) => probe('voice', s.id, s.voice));
 
+// 기술 음성은 Web Audio 버퍼로도 미리 받아 둔다.
+// 휴대폰(특히 아이폰)은 터치 순간이 아니면 <audio> 재생을 막지만,
+// 첫 터치로 열린 AudioContext 로는 게임 도중에도 소리를 낼 수 있다.
+const voiceRaw = {}, voiceBuf = {};
+(C.skills || []).forEach((s) => {
+  if (!s.voice || !window.fetch) return;
+  fetch(s.voice + '?v=' + C.version).then((r) => (r.ok ? r.arrayBuffer() : null))
+    .then((ab) => { if (ab) { voiceRaw[s.id] = ab; if (AC) decodeVoice(s.id); } }).catch(() => {});
+});
+function decodeVoice(id) {
+  const ab = voiceRaw[id]; if (!ab || !AC || voiceBuf[id]) return;
+  delete voiceRaw[id];
+  const ok = (b) => { voiceBuf[id] = b; };
+  try { const p = AC.decodeAudioData(ab, ok, () => {}); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+}
+
 // ---------------------------------------------------------------
 // 초기화 (첫 터치/키 입력 때 게임에서 호출)
 // ---------------------------------------------------------------
@@ -48,6 +64,7 @@ function init(ctx) {
   const d = noiseBuf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
   if (pendingBgm) { const p = pendingBgm; pendingBgm = null; playBgm(p); }
+  Object.keys(voiceRaw).forEach(decodeVoice);
 }
 
 // ---------------------------------------------------------------
@@ -275,7 +292,7 @@ function setOptions(o) {
 // ---------------------------------------------------------------
 // 기술명 음성
 // ---------------------------------------------------------------
-let koVoice = null;
+let koVoice = null, voiceSrc = null;
 function pickVoice() {
   if (!window.speechSynthesis) return;
   const vs = speechSynthesis.getVoices().filter((v) => /^ko/i.test(v.lang));
@@ -289,6 +306,18 @@ if (window.speechSynthesis) {
 }
 function voice(skillId) {
   if (!opts.voice) return;
+  const b = voiceBuf[skillId];
+  if (b && AC && AC.state !== 'closed') {
+    try {
+      if (AC.state === 'suspended') AC.resume();
+      if (voiceSrc) { try { voiceSrc.stop(); } catch (e) {} }
+      const src = AC.createBufferSource(), g = AC.createGain();
+      src.buffer = b; g.gain.value = A.voiceVolume || 1;
+      src.connect(g); g.connect(master || AC.destination); src.start();
+      voiceSrc = src;
+      return;
+    } catch (e) { /* 아래 방법으로 */ }
+  }
   const f = files.voice[skillId];
   if (f) {
     try { f.currentTime = 0; f.volume = A.voiceVolume || 1; const p = f.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
@@ -327,5 +356,5 @@ async function renderOffline(name, seconds) {
 }
 
 window.GameAudio = { init, renderOffline, playBgm, stopBgm, jingle, setIntensity, duck, pause, setOptions, voice,
-  status: () => ({ ready: !!AC, song: songName, step, files: { bgm: Object.keys(files.bgm), voice: Object.keys(files.voice) }, koVoice: koVoice && koVoice.name }) };
+  status: () => ({ ready: !!AC, song: songName, step, files: { bgm: Object.keys(files.bgm), voice: Object.keys(files.voice), voiceBuf: Object.keys(voiceBuf) }, koVoice: koVoice && koVoice.name }) };
 })();

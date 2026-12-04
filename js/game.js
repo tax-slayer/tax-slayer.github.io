@@ -6,7 +6,10 @@
 'use strict';
 
 const C = window.GAME_CONFIG;
-const W = C.width, H = C.height, GY = C.groundY;
+const BASE_W = C.width, H = C.height, GY = C.groundY;
+const MAX_W = C.maxWidth || 1600; // 휴대폰처럼 가로로 긴 화면이면 이 너비까지 넓어짐
+let W = BASE_W;
+var bgBase = null; // 1280 기준으로 그린 원본 배경 (화면 너비가 바뀌면 다시 늘려 씀)
 const FONT = '"Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif';
 const DEBUG = /[?&]debug=1/.test(location.search);
 const $ = (id) => document.getElementById(id);
@@ -26,6 +29,13 @@ function fit() {
   const b = document.body, cs = getComputedStyle(b);
   const aw = b.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   const ah = b.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  // 화면이 16:9보다 가로로 길면 논리 너비를 늘려 양옆 검은 띠를 없앤다
+  const nw = ah > 0 ? clamp(Math.round(H * aw / ah), BASE_W, MAX_W) : BASE_W;
+  if (nw !== W) {
+    W = nw;
+    stage.style.width = W + 'px';
+    if (bgBase) composeBackgrounds();
+  }
   viewScale = Math.max(0.1, Math.min(aw / W, ah / H));
   stage.style.transform = `scale(${viewScale})`;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -336,7 +346,7 @@ function spawnFromQueue(type) {
   if (type === 'bat') return spawnEnemy('bat', fromLeft ? -60 : W + 60, rand(220, 320));
   if (type === 'golem') { const e = spawnEnemy('golem', W + 220); e.st = 'enter'; G.boss = e; return e; }
   if (type === 'king') {
-    const e = spawnEnemy('king', 1030); G.boss = e;
+    const e = spawnEnemy('king', W - 250); G.boss = e;
     burst(1030, GY - 220, 'ink', 40); ring(1030, GY - 220, '#ffcf3f', 360, 0.7, 10); addShake(14); sfx('boom');
     return e;
   }
@@ -775,7 +785,7 @@ function aiGolem(e, dt, adx, hb) {
   const h = G.hero;
   e.coreT = Math.max(0, e.coreT - dt);
   if (e.shell) { e.shellT -= dt; if (e.shellT <= 0) e.shell = false; }
-  if (e.st === 'enter') { e.x -= 160 * dt; e.face = -1; if (e.x <= 1000) { e.st = 'walk'; banner('페이퍼컴퍼니 골렘', '유령 법인의 수호자', 1.8, '#ff9d6b'); } return; }
+  if (e.st === 'enter') { e.x -= 160 * dt; e.face = -1; if (e.x <= W - 280) { e.st = 'walk'; banner('페이퍼컴퍼니 골렘', '유령 법인의 수호자', 1.8, '#ff9d6b'); } return; }
   if (e.st === 'walk') {
     if (adx > 170) e.x += e.face * e.def.speed * dt;
     if (e.atkCD <= 0 && overlap(enemyBox(e), hb)) { hurtHero(e.def.dmg, e.x); e.atkCD = 1; }
@@ -844,7 +854,7 @@ function aiKing(e, dt, adx) {
       sfx('swing'); e.patT = 2.2 * fast;
     } else if (p === 'summon') {
       const types = e.phase === 1 ? [pick(['ghost', 'bat']), pick(['ghost', 'bat'])] : ['doppel', pick(['ghost', 'bat'])];
-      types.forEach((t, k) => { const m = spawnEnemy(t, t === 'bat' ? 800 : 860 - k * 90, t === 'bat' ? 260 : undefined); m.noWave = true; burst(m.x, GY - 100, 'ink', 14); });
+      types.forEach((t, k) => { const m = spawnEnemy(t, t === 'bat' ? e.x - 230 : e.x - 170 - k * 90, t === 'bat' ? 260 : undefined); m.noWave = true; burst(m.x, GY - 100, 'ink', 14); });
       textPop(e.x, GY - 480, '차명 소환!', '#c9a0ff', 32); e.patT = 2.6 * fast;
     } else if (p === 'stomp') {
       e.st = 'stompWind'; e.t = 0; e.patT = 2.0 * fast;
@@ -1140,7 +1150,22 @@ function debugKey(code) {
 // 배경 (코드로 그림)
 // ---------------------------------------------------------------
 const BG = {};
+// 원본(1280) 배경을 현재 너비로 늘린다: 가운데에 원본, 양옆은 가장자리를 거울처럼 이어 붙임
+function composeBackgrounds() {
+  Object.keys(bgBase).forEach((k) => {
+    const src = bgBase[k];
+    if (W === BASE_W) { BG[k] = src; return; }
+    const off = Math.floor((W - BASE_W) / 2), c = makeCanvas(W, H), g = c.getContext('2d');
+    g.drawImage(src, off, 0);
+    const side = (sx, dx, w) => { g.save(); g.translate(dx + w, 0); g.scale(-1, 1); g.drawImage(src, sx, 0, w, H, 0, 0, w, H); g.restore(); };
+    side(0, 0, off);                                  // 왼쪽 가장자리 거울
+    side(BASE_W - (W - BASE_W - off), off + BASE_W, W - BASE_W - off); // 오른쪽 가장자리 거울
+    BG[k] = c;
+  });
+}
 function buildBackgrounds() {
+  const W = BASE_W; // 배경 그림은 항상 1280 기준 좌표로 그린다
+  const BG = bgBase = {};
   const make = (fn) => { const c = makeCanvas(W, H), g = c.getContext('2d'); fn(g); return c; };
   const floor = (g, top, c1, c2, lines) => {
     const gr = g.createLinearGradient(0, top, 0, H); gr.addColorStop(0, c1); gr.addColorStop(1, c2);
@@ -1226,6 +1251,7 @@ function buildBackgrounds() {
       g.fillStyle = gr; g.fillRect(x - 40, 60, 80, 540); }
     floor(g, 600, '#1a0a0c', '#050203', 'rgba(255,207,63,.12)');
   });
+  composeBackgrounds();
 }
 
 // ---------------------------------------------------------------
@@ -1656,7 +1682,7 @@ loadAll((d, t) => { $('loading').textContent = `불러오는 중… ${d} / ${t}`
 document.addEventListener('pointerdown', ensureAudio, { passive: true });
 requestAnimationFrame(loop);
 
-if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+if ('serviceWorker' in navigator && location.protocol.startsWith('http') && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 })();

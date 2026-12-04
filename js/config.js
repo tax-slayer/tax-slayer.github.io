@@ -6,7 +6,7 @@
 
 window.GAME_CONFIG = {
   // 배포 후 영상/이미지를 교체했다면 이 숫자를 1 올리세요 (브라우저 캐시 갱신용)
-  version: 1,
+  version: 2,
 
   // 논리 해상도 (모든 좌표의 기준)
   width: 1280,
@@ -46,19 +46,19 @@ window.GAME_CONFIG = {
   // key: PC 키, gif: 컷인 파일, cd: 쿨다운(초), dmg: 피해
   skills: [
     { id: 'wave',   key: 'U', name: '증빙파동',     hanja: '證憑波動',
-      gif: 'assets/skills/skill1_evidence_wave.gif',    voice: 'assets/audio/voice_skill1.mp3', shout: '증빙, 파동!',
+      gif: 'assets/skills/skill1_evidence_wave.gif',    voice: 'assets/audio/voice_skill1.wav', shout: '증빙, 파동!',
       cd: 3,  dmg: 40,  color: '#5ee7ff' },
     { id: 'rising', key: 'I', name: '승룡추징',     hanja: '昇龍追徵',
-      gif: 'assets/skills/skill2_rising_dragon.gif',    voice: 'assets/audio/voice_skill2.mp3', shout: '승룡, 추징!',
+      gif: 'assets/skills/skill2_rising_dragon.gif',    voice: 'assets/audio/voice_skill2.wav', shout: '승룡, 추징!',
       cd: 6,  dmg: 70,  color: '#ffd34d' },
     { id: 'whirl',  key: 'O', name: '선풍장부각',   hanja: '旋風帳簿脚',
-      gif: 'assets/skills/skill3_ledger_whirlwind.gif', voice: 'assets/audio/voice_skill3.mp3', shout: '선풍, 장부각!',
+      gif: 'assets/skills/skill3_ledger_whirlwind.gif', voice: 'assets/audio/voice_skill3.wav', shout: '선풍, 장부각!',
       cd: 8,  dmg: 15,  hits: 6, color: '#6dff9c' },
     { id: 'iaido',  key: 'L', name: '발도술·일섬조사', hanja: '一閃調査',
-      gif: 'assets/skills/skill4_iaido.gif',            voice: 'assets/audio/voice_skill4.mp3', shout: '발도술. 일섬, 조사!',
+      gif: 'assets/skills/skill4_iaido.gif',            voice: 'assets/audio/voice_skill4.wav', shout: '발도술. 일섬, 조사!',
       cd: 12, dmg: 200, dmg2: 120, color: '#ff4d5e' },
     { id: 'ultimate', key: 'K', name: '구두룡결산', hanja: '九頭龍決算',
-      gif: 'assets/skills/skill5_nine_dragons.gif',     voice: 'assets/audio/voice_skill5.mp3', shout: '구두룡... 결산!',
+      gif: 'assets/skills/skill5_nine_dragons.gif',     voice: 'assets/audio/voice_skill5.wav', shout: '구두룡... 결산!',
       cd: 0,  dmg: 60,  hits: 9, finisher: 300, color: '#ffcf3f', ultimate: true },
   ],
 
