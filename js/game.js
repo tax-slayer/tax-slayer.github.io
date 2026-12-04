@@ -171,6 +171,7 @@ function sfx(name) {
       case 'select': tone('sine', 660, 990, 0.1, 0.1); break;
       case 'warn': tone('square', 880, 880, 0.12, 0.05); break;
       case 'unlock': tone('triangle', 523, 1046, 0.4, 0.12); break;
+      case 'ready': tone('sine', 1046, 1568, 0.09, 0.06); setTimeout(() => { try { tone('sine', 1568, 1568, 0.08, 0.04); } catch (e) {} }, 70); break;
     }
   } catch (e) { /* 무시 */ }
 }
@@ -282,7 +283,7 @@ $('cutin').addEventListener('pointerdown', (e) => { e.preventDefault(); skipCuti
 const G = window.__G = {
   mode: 'title', stageIdx: 0, waveIdx: 0, time: 0, stageTime: 0, score: 0, kills: 0, hitsTaken: 0,
   hero: null, enemies: [], shots: [], eshots: [], hazards: [], parts: [], pickups: [], fx: [],
-  shake: 0, hitstop: 0, slowmo: 0, mono: 0, unlocked: new Set(), cds: [0, 0, 0, 0, 0], gauge: 0, used: new Set(),
+  shake: 0, hitstop: 0, slowmo: 0, mono: 0, unlocked: new Set(), cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], gauge: 0, used: new Set(),
   upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, banners: [], flash: null, hint: '',
   spawnQ: [], spawnT: 0, waveDelay: 0, clearT: 0, krakenT: 0, boss: null, p2: false, finishPrompt: false,
   cutin: null, over: false, won: false, fps: 60,
@@ -636,6 +637,7 @@ function updateHero(dt) {
   const h = G.hero;
   h.inv = Math.max(0, h.inv - dt); h.hurtT = Math.max(0, h.hurtT - dt); h.comboT = Math.max(0, h.comboT - dt);
   for (let i = 0; i < 4; i++) G.cds[i] = Math.max(0, G.cds[i] - dt);
+  trackSkillReady(dt);
   const L = input.left || input.joyL, R = input.right || input.joyR;
   const ed = input.edges;
 
@@ -963,7 +965,7 @@ function startGame() {
   ensureAudio();
   try { if (touchMode && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }).catch(() => {}); } catch (e) { /* 무시 */ }
   Object.assign(G, { stageIdx: 0, time: 0, score: 0, kills: 0, hitsTaken: 0, gauge: 0, unlocked: new Set(), used: new Set(),
-    cds: [0, 0, 0, 0, 0], upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, over: false, won: false, p2: false, finishPrompt: false });
+    cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, over: false, won: false, p2: false, finishPrompt: false });
   G.hero = newHero();
   if (C.unlockAllSkills) C.skills.forEach((s) => G.unlocked.add(s.id));
   showScreen(null);
@@ -1560,18 +1562,38 @@ function drawHUD() {
   }
   // 하단 기술 바 (PC)
   if (!touchMode) {
-    const n = 5, sw = 92, gap = 10, x0 = W / 2 - (n * sw + (n - 1) * gap) / 2, y0 = H - 78;
+    const n = 5, sw = 92, sh = 64, gap = 10, x0 = W / 2 - (n * sw + (n - 1) * gap) / 2, y0 = H - 78;
     C.skills.forEach((s, i) => {
-      const x = x0 + i * (sw + gap);
+      const x = x0 + i * (sw + gap), cx = x + sw / 2;
       const locked = !G.unlocked.has(s.id);
-      const cdv = s.ultimate ? 1 - G.gauge / 100 : (G.cds[i] / (s.cd * G.upg.cd));
-      ctx.fillStyle = 'rgba(5,8,25,.75)'; ctx.fillRect(x, y0, sw, 64);
-      ctx.strokeStyle = locked ? '#333a60' : (cdv <= 0 ? s.color : '#4a5590'); ctx.lineWidth = 2; ctx.strokeRect(x, y0, sw, 64);
+      const p = skillProgress(i), ready = !locked && p >= 1, fx = G.readyFx[i] || 0;
+      ctx.save();
+      // 준비 완료 순간: 살짝 커졌다가 돌아옴
+      if (fx > 0) { const k = 1 + 0.12 * Math.sin((fx / 0.5) * Math.PI); ctx.translate(cx, y0 + sh / 2); ctx.scale(k, k); ctx.translate(-cx, -(y0 + sh / 2)); }
+      ctx.fillStyle = ready ? 'rgba(20,24,60,.9)' : 'rgba(5,8,25,.8)'; ctx.fillRect(x, y0, sw, sh);
+      if (!locked && !ready) { // 충전된 만큼 기술 색으로 아래에서 위로 차오름
+        ctx.globalAlpha = 0.28; ctx.fillStyle = s.color; ctx.fillRect(x, y0 + sh * (1 - p), sw, sh * p); ctx.globalAlpha = 1;
+      }
+      if (ready) { ctx.shadowColor = s.color; ctx.shadowBlur = 14 + (s.ultimate ? 10 * Math.abs(Math.sin(performance.now() / 180)) : 0); }
+      ctx.strokeStyle = locked ? '#333a60' : ready ? s.color : '#3a4270'; ctx.lineWidth = ready ? 3 : 2; ctx.strokeRect(x, y0, sw, sh);
+      ctx.shadowBlur = 0;
       ctx.textAlign = 'center';
-      ctx.font = `900 22px ${FONT}`; ctx.fillStyle = locked ? '#444b70' : '#fff'; ctx.fillText(s.key, x + sw / 2, y0 + 26);
-      ctx.font = `800 13px ${FONT}`; ctx.fillStyle = locked ? '#444b70' : '#cdd6ff'; ctx.fillText(locked ? '잠김' : s.name.replace('발도술·', ''), x + sw / 2, y0 + 50);
-      if (!locked && cdv > 0) { ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(x, y0 + 64 * (1 - cdv), sw, 64 * cdv);
-        if (!s.ultimate) { ctx.font = `900 18px ${FONT}`; ctx.fillStyle = '#fff'; ctx.fillText(G.cds[i].toFixed(1), x + sw / 2, y0 + 40); } }
+      const dim = locked || !ready;
+      ctx.font = `900 20px ${FONT}`; ctx.fillStyle = locked ? '#444b70' : ready ? '#fff' : '#7d86b0'; ctx.fillText(s.key, cx, y0 + 24);
+      ctx.font = `800 12px ${FONT}`; ctx.fillStyle = locked ? '#444b70' : dim ? '#6c759c' : '#e6eaff'; ctx.fillText(locked ? '잠김' : s.name.replace('발도술·', ''), cx, y0 + 52);
+      // 남은 시간(초) 또는 궁극기 %
+      if (!locked && !ready) {
+        const label = s.ultimate ? Math.floor(G.gauge) + '%' : String(Math.ceil(G.cds[i]));
+        ctx.font = `900 30px ${FONT}`; ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,0,0,.85)';
+        ctx.strokeText(label, cx, y0 + 42); ctx.fillStyle = s.ultimate ? '#ffcf3f' : '#fff'; ctx.fillText(label, cx, y0 + 42);
+      }
+      // 아래 진행 막대
+      ctx.fillStyle = 'rgba(255,255,255,.12)'; ctx.fillRect(x + 4, y0 + sh - 6, sw - 8, 3);
+      if (!locked) { ctx.fillStyle = s.color; ctx.fillRect(x + 4, y0 + sh - 6, (sw - 8) * p, 3); }
+      // 준비 완료 번쩍
+      if (fx > 0) { ctx.globalAlpha = fx / 0.5 * 0.7; ctx.fillStyle = '#fff'; ctx.fillRect(x, y0, sw, sh); ctx.globalAlpha = 1; }
+      ctx.restore();
+      if (fx > 0.2) { ctx.textAlign = 'center'; ctx.font = `900 14px ${FONT}`; ctx.fillStyle = s.color; ctx.fillText('READY!', cx, y0 - 8 - (0.5 - fx) * 30); }
     });
   }
   // 힌트
@@ -1605,24 +1627,46 @@ function drawHUD() {
 // 터치 UI 쿨다운 표시
 // ---------------------------------------------------------------
 const tbEls = [0, 1, 2, 3, 4].map((i) => document.querySelector(`#touch .tb[data-act="skill${i}"]`));
+tbEls.forEach((el, i) => { if (!el) return; el.style.setProperty('--c', C.skills[i].color); const n = document.createElement('b'); n.className = 'cdn'; el.appendChild(n); });
+// 0~1: 기술이 얼마나 충전됐는지 (1이면 사용 가능)
+function skillProgress(i) {
+  const s = C.skills[i];
+  if (s.ultimate) return clamp(G.gauge / 100, 0, 1);
+  const full = s.cd * G.upg.cd;
+  return full > 0 ? clamp(1 - G.cds[i] / full, 0, 1) : 1;
+}
+// 기술이 다시 준비되는 순간을 잡아 번쩍임 + 소리
+function trackSkillReady(dt) {
+  C.skills.forEach((s, i) => {
+    const ready = G.unlocked.has(s.id) && skillProgress(i) >= 1;
+    if (ready && G.readyPrev[i] === false) {
+      G.readyFx[i] = 0.5;
+      sfx(s.ultimate ? 'unlock' : 'ready');
+      const el = tbEls[i];
+      if (el) { el.classList.remove('pop'); void el.offsetWidth; el.classList.add('pop'); }
+    }
+    G.readyPrev[i] = ready;
+    G.readyFx[i] = Math.max(0, (G.readyFx[i] || 0) - dt);
+  });
+}
 let lastTouchSig = '';
 function updateTouchUI(force) {
   if (!touchMode && !force) return;
   let sig = '';
-  C.skills.forEach((s, i) => {
-    const locked = !G.unlocked.has(s.id);
-    const cdv = s.ultimate ? 1 - G.gauge / 100 : (G.cds[i] / (s.cd * G.upg.cd));
-    sig += (locked ? 'L' : '') + Math.round(cdv * 50) + ',';
-  });
+  C.skills.forEach((s, i) => { sig += (G.unlocked.has(s.id) ? '' : 'L') + Math.round(skillProgress(i) * 100) + (s.ultimate ? '' : Math.ceil(G.cds[i])) + ','; });
   if (sig === lastTouchSig && !force) return;
   lastTouchSig = sig;
   C.skills.forEach((s, i) => {
     const el = tbEls[i]; if (!el) return;
     const locked = !G.unlocked.has(s.id);
-    const cdv = clamp(s.ultimate ? 1 - G.gauge / 100 : (G.cds[i] / (s.cd * G.upg.cd)), 0, 1);
+    const p = skillProgress(i), ready = !locked && p >= 1;
     el.classList.toggle('locked', locked);
-    el.querySelector('.cd').style.background = cdv > 0 && !locked ? `conic-gradient(rgba(0,0,0,.65) ${cdv * 360}deg, transparent 0)` : 'none';
-    if (s.ultimate) el.classList.toggle('ready', !locked && G.gauge >= 100);
+    el.classList.toggle('cooling', !locked && !ready);
+    el.classList.toggle('ready', ready);
+    // 테두리 링이 기술 색으로 시계방향으로 차오름
+    el.querySelector('.cd').style.background = !locked && !ready
+      ? `conic-gradient(var(--c) ${p * 360}deg, rgba(255,255,255,.14) 0)` : 'none';
+    el.querySelector('.cdn').textContent = !locked && !ready ? (s.ultimate ? Math.floor(G.gauge) + '%' : Math.ceil(G.cds[i])) : '';
   });
 }
 
