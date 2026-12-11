@@ -216,7 +216,7 @@ window.addEventListener('keydown', (e) => {
   if (act || e.code.startsWith('Digit') || e.code === 'Enter') e.preventDefault();
   if (G.mode === 'cutin') { if (!e.repeat) skipCutin(); return; }
   if (G.mode === 'upgrade' && /^Digit[123]$/.test(e.code)) { chooseUpgrade(+e.code.slice(5) - 1); return; }
-  if (G.mode === 'title' && e.code === 'Enter') { if (loaded) startGame(); return; }
+  if (G.mode === 'title' && e.code === 'Enter' && !$('title').classList.contains('hidden')) { if (loaded) startGame(loadSave() ? { save: true } : {}); return; }
   if (DEBUG && G.mode === 'play') debugKey(e.code);
   if (!act || e.repeat) { if (act === 'left' || act === 'right' || act === 'jump' || act === 'down') input[act] = true; return; }
   if (act === 'left' || act === 'right' || act === 'down') pushCmd(act);
@@ -982,16 +982,49 @@ function updateParts(dt) {
 // ---------------------------------------------------------------
 // 스테이지 진행
 // ---------------------------------------------------------------
-function startGame() {
+// ---------------------------------------------------------------
+// 중간 저장: 각 스테이지가 시작될 때 자동 저장 (튜토리얼 제외)
+// ---------------------------------------------------------------
+const SAVE_VER = 1;
+function loadSave() {
+  const s = store.get('save', null);
+  if (!s || s.v !== SAVE_VER || s.n !== C.stages.length || !(s.stageIdx > 0 && s.stageIdx < C.stages.length)) return null;
+  return s;
+}
+function saveProgress() {
+  if (C.stages[G.stageIdx].tutorial) return;
+  const h = G.hero;
+  store.set('save', { v: SAVE_VER, n: C.stages.length, stageIdx: G.stageIdx, time: G.time, score: G.score, kills: G.kills,
+    hitsTaken: G.hitsTaken, gauge: G.gauge, hp: h.hp, maxHp: h.maxHp, reviveUsed: h.reviveUsed, upg: G.upg,
+    used: [...G.used], ultCutStage: [...G.ultCutStage] });
+}
+function clearSave() { try { localStorage.removeItem('taxslayer.save'); } catch (e) { /* 무시 */ } }
+function saveLabel(sv) { const st = C.stages[sv.stageIdx]; return st.title + ' · ' + st.sub; }
+
+// opts.tutorial: 튜토리얼부터 / opts.save: 저장된 곳부터 / 없으면 STAGE 1부터
+function startGame(opts) {
+  opts = opts || {};
   ensureAudio();
   GA('pause', false);
   try { if (touchMode && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().then(() => { try { screen.orientation.lock('landscape').catch(() => {}); } catch (e) {} }).catch(() => {}); } catch (e) { /* 무시 */ }
   Object.assign(G, { stageIdx: 0, time: 0, score: 0, kills: 0, hitsTaken: 0, gauge: 0, unlocked: new Set(), used: new Set(), ultCutStage: new Set(), voiceAt: {},
     cds: [0, 0, 0, 0, 0], readyPrev: [], readyFx: [0, 0, 0, 0, 0], upg: { atk: 1, cd: 1, gauge: 1, revive: false, picked: [] }, over: false, overT: 0, won: false, p2: false, finishPrompt: false });
   G.hero = newHero();
+  const sv = opts.save ? loadSave() : null;
+  const from = sv ? sv.stageIdx : (opts.tutorial ? 0 : 1);
+  G.startIdx = opts.tutorial ? 0 : 1;
   if (C.unlockAllSkills) C.skills.forEach((s) => G.unlocked.add(s.id));
+  else for (let i = 0; i < from; i++) if (C.stages[i].unlock) G.unlocked.add(C.stages[i].unlock);
+  if (sv) {
+    Object.assign(G, { time: sv.time || 0, score: sv.score || 0, kills: sv.kills || 0, hitsTaken: sv.hitsTaken || 0, gauge: sv.gauge || 0,
+      used: new Set(sv.used || []), ultCutStage: new Set(sv.ultCutStage || []) });
+    Object.assign(G.upg, sv.upg || {});
+    G.upg.picked = (sv.upg && sv.upg.picked) || [];
+    G.hero.maxHp = sv.maxHp || G.hero.maxHp; G.hero.hp = clamp(sv.hp || G.hero.maxHp, 1, G.hero.maxHp); G.hero.reviveUsed = !!sv.reviveUsed;
+  }
   showScreen(null);
-  startStage(0);
+  startStage(from);
+  if (sv) setTimeout(() => { if (G.stageIdx === from && G.mode === 'play') flashMsg('저장된 곳부터 이어합니다', '#9dffb0'); }, 300);
 }
 function startStage(idx) {
   const st = C.stages[idx];
@@ -1005,7 +1038,7 @@ function startStage(idx) {
     const s = C.skills.find((k) => k.id === st.unlock);
     setTimeout(() => { if (G.stageIdx === idx) { banner('새 기술 해금!', (touchMode ? '' : '[' + s.key + '] ') + s.name, 2.2, s.color); sfx('unlock'); } }, 900);
   }
-  if (st.tutorial) {
+  if (st.tutorial || (idx === 1 && G.startIdx === 1 && !G.kills)) {
     if (C.unlockAllSkills) G.hint = touchMode ? '공격 버튼으로 공격 · 기술 버튼 4개 · 게이지가 차면 궁극기' : 'J 공격 · U I O L 기술 · 게이지 100%면 K 궁극기';
     else G.hint = touchMode ? '공격 버튼으로 공격 · 증빙파동 버튼으로 기술 사용' : 'A·D 이동 · W 점프 · J 공격 · U 증빙파동';
   }
@@ -1016,6 +1049,7 @@ function startStage(idx) {
   GA('playBgm', st.boss ? 'boss' : 'stage');
   showScreen(null);
   updateTouchUI(true);
+  saveProgress();
 }
 function nextWave() {
   const st = C.stages[G.stageIdx];
@@ -1066,7 +1100,11 @@ function bossDefeated(e) {
 function afterStage() {
   const st = C.stages[G.stageIdx];
   if (G.won || G.stageIdx >= C.stages.length - 1) { showResult(true); return; }
-  if (st.tutorial) { startStage(G.stageIdx + 1); return; }
+  if (st.tutorial) {
+    // 저장된 진행이 있으면 덮어쓰지 않도록 연습만 하고 타이틀로
+    if (loadSave()) { toTitle(); return; }
+    startStage(G.stageIdx + 1); return;
+  }
   openUpgrade();
 }
 
@@ -1128,6 +1166,10 @@ function showResult(win) {
   if (newRank) store.set('bestRank', rank);
   const bestTime = store.get('bestTime', 0), newTime = win && (!bestTime || t < bestTime);
   if (newTime) store.set('bestTime', t);
+  if (win) clearSave(); // 끝까지 깨면 저장 삭제, 쓰러지면 남겨 두어 그 스테이지부터 재도전 가능
+  const sv = win ? null : loadSave();
+  $('resumeSaveBtn').classList.toggle('hidden', !sv);
+  if (sv) $('resumeSaveBtn').textContent = C.stages[sv.stageIdx].title + ' 재도전';
   $('resStats').innerHTML = `플레이 시간 <b>${fmtTime(t)}</b> &nbsp;·&nbsp; 처치 <b>${G.kills}</b> &nbsp;·&nbsp; 피격 <b>${G.hitsTaken}회</b><br>` +
     `총 환수액 <b>₩ ${fmtWon(G.score)}</b>${isBest ? ' &nbsp;<span style="color:#9dffb0">최고 기록!</span>' : ''}` +
     (newTime || (newRank && win) ? `<br><span style="color:#9dffb0">${newTime ? '최단 클리어 ' + fmtTime(t) : ''}${newTime && newRank ? ' · ' : ''}${newRank ? '최고 랭크 ' + rank : ''} 갱신!</span>` : '') +
@@ -1158,13 +1200,21 @@ document.addEventListener('visibilitychange', () => {
 });
 document.querySelectorAll('#optCutin button').forEach((b) => b.addEventListener('click', () => { settings.cutin = b.dataset.v; store.set('settings', settings); syncOptions(); }));
 document.querySelectorAll('#optSound button').forEach((b) => b.addEventListener('click', () => { settings.sound = b.dataset.v; store.set('settings', settings); syncOptions(); ensureAudio(); sfx('select'); }));
-$('startBtn').addEventListener('click', () => { if (!loaded) return; startGame(); });
+$('startBtn').addEventListener('click', () => {
+  if (!loaded) return;
+  const sv = loadSave();
+  if (sv && !confirm('저장된 진행(' + saveLabel(sv) + ')이 있습니다.\n새 게임을 시작하면 STAGE 1을 시작할 때 덮어씁니다. 계속할까요?')) return;
+  startGame();
+});
+$('continueBtn').addEventListener('click', () => { if (loaded) startGame({ save: true }); });
+$('tutorialBtn').addEventListener('click', () => { if (loaded) startGame({ tutorial: true }); });
+$('resumeSaveBtn').addEventListener('click', () => startGame({ save: true }));
 $('helpBtn').addEventListener('click', () => showScreen('help'));
 $('helpClose').addEventListener('click', () => showScreen('title'));
 $('resumeBtn').addEventListener('click', togglePause);
 $('pauseBtn').addEventListener('click', () => { ensureAudio(); togglePause(); });
 $('quitBtn').addEventListener('click', toTitle);
-$('retryBtn').addEventListener('click', startGame);
+$('retryBtn').addEventListener('click', () => startGame({ tutorial: G.startIdx === 0 }));
 $('toTitleBtn').addEventListener('click', toTitle);
 function toTitle() { G.over = false; G.overT = 0; GA('pause', false); GA('playBgm', 'title'); G.mode = 'title'; G.enemies = []; G.parts = []; G.fx = []; showScreen('title'); showBest(); }
 function showBest() {
@@ -1174,6 +1224,9 @@ function showBest() {
   if (t) parts.push('최단 클리어 ' + fmtTime(t));
   if (b) parts.push('최고 환수액 ₩ ' + fmtWon(b));
   $('best').textContent = parts.join('  ·  ');
+  const sv = loaded ? loadSave() : null;
+  $('continueBtn').classList.toggle('hidden', !sv);
+  if (sv) $('continueBtn').innerHTML = '이어하기<small>' + saveLabel(sv) + '</small>';
 }
 
 function flashMsg(txt, color) { G.flash = { name: txt, color: color || '#fff', t: 0, small: true }; }
@@ -1716,6 +1769,7 @@ function updateTouchUI(force) {
 let last = performance.now(), loaded = false;
 function update(dt) {
   G.time += dt; G.stageTime += dt;
+  if (G.hint && !C.stages[G.stageIdx].tutorial && G.stageTime > 15) G.hint = ''; // STAGE 1 조작 안내는 잠깐만
   updateHero(dt);
   updateEnemies(dt);
   updateShots(dt);

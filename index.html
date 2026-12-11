@@ -41,6 +41,7 @@
   #title .tag { color: #b9c3ff; font-size: 20px; margin: 18px 0 26px; }
   #title .disclaimer { position: absolute; bottom: 16px; font-size: 14px; color: #7f88b5; }
   #title .best { color: #9fe8b0; font-size: 18px; margin-top: 10px; min-height: 22px; }
+  #continueBtn small { display: block; font-size: 15px; letter-spacing: 0; color: #e8d9a0; font-weight: 600; margin-top: 2px; }
   #loading { color: #b9c3ff; font-size: 18px; margin-top: 8px; min-height: 22px; }
 
   /* ---------- 조작법 ---------- */
@@ -171,8 +172,9 @@
     <img class="heroimg" src="assets/sprites/hero.png" alt="">
     <h1 class="logo">택스 슬레이어<small>TAX SLAYER</small></h1>
     <div class="tag">장부는 거짓말을 하지 않는다. 탈세귀를 추징하라!</div>
-    <button class="btn" id="startBtn">게임 시작</button>
-    <button class="btn sub" id="helpBtn">조작법</button>
+    <button class="btn hidden" id="continueBtn">이어하기</button>
+    <button class="btn" id="startBtn">새 게임</button>
+    <div><button class="btn sub" id="tutorialBtn">튜토리얼</button><button class="btn sub" id="helpBtn">조작법</button></div>
     <div id="loading"></div>
     <div class="best" id="best"></div>
     <div class="disclaimer">게임 속 세무 용어는 유머용 표현이며 실제 세무 조언이 아닙니다.</div>
@@ -222,7 +224,7 @@
     <div class="rank" id="resRank">S</div>
     <div class="rtitle" id="resTitle"></div>
     <div class="stats" id="resStats"></div>
-    <div><button class="btn" id="retryBtn">다시하기</button><button class="btn sub" id="toTitleBtn">타이틀로</button></div>
+    <div><button class="btn hidden" id="resumeSaveBtn">스테이지 재도전</button><button class="btn" id="retryBtn">다시하기</button><button class="btn sub" id="toTitleBtn">타이틀로</button></div>
   </div>
 </div>
 
